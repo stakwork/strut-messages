@@ -10,6 +10,7 @@ Every message said in a chat this server is in is a `Message` node: `text` (what
 - `reply_to` and `thread` hold another message's `message_id` in the same channel.
 - `kind` is set when a line isn't someone's words: a call, someone joining or leaving, a boost, a file.
 - `sender` is the sender's account on the chat, and only present when the chat said who it was. Without it, `sender_name` is just the name they chose.
+- A message is `SAID_BY` a `Person` when the sender linked that account to themselves here. To see what someone said, follow `SAID_BY` back from their Person.
 - A message deleted in the chat is gone from the graph too.
 
 The program in the chat hands messages over a batch at a time (`stadeum/messages/log`), so the newest can be a minute behind.

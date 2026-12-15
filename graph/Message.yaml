@@ -1,4 +1,4 @@
-type_description: "One message said in a chat: a Sphinx tribe, and any other chat a program brings to strut. channel says where (<host>:<the chat's id>, e.g. sphinx:<tribe key>), sent_at when, sender_name and sender who, text what. reply_to and thread are other messages' message_id in the same channel. Kept by the stadeum/messages package."
+type_description: "One message said in a chat: a Sphinx tribe, and any other chat a program brings to strut. channel says where (<host>:<the chat's id>, e.g. sphinx:<tribe key>), sent_at when, sender_name and sender who (SAID_BY the Person, when the sender linked their account), text what. reply_to and thread are other messages' message_id in the same channel. Kept by the stadeum/messages package."
 role: source
 attributes:
   channel: string
@@ -17,3 +17,5 @@ index: [text, sender_name, channel_name]
 title_key: text
 find_by: [channel]
 erase_on_delete: true
+edges:
+  - [SAID_BY, Person]

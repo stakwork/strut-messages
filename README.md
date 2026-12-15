@@ -11,12 +11,15 @@ first; any chat a program brings to strut (Slack, email) works the same way.
   messages' `message_id` in the same channel), `kind` (a call, a join, a
   boost, a file: not words). Keyed by `channel` and `message_id`, so the same
   message sent twice is one node. A message deleted in the chat is removed
-  for good.
+  for good. `Message -SAID_BY-> Person` when whoever holds the sender's
+  account linked it to themselves on this strut (strut's `people/person`
+  with `account`); a stranger's message has no Person.
 - **`stadeum/messages/log`** (`steps/log.ts`): takes one chat's batch,
   `{ channel, channel_name?, messages: [{ id, at, text, sender_name?, sender?,
   reply_to?, thread?, kind?, sats?, deleted? }] }`, oldest first, and answers
-  `{ channel, kept, already, removed }`. A batch with a bad line is refused
-  whole.
+  `{ channel, kept, already, removed, linked }`. A batch with a bad line is
+  refused whole. A message sent before its sender linked their account is
+  linked when it is sent again.
 - **The app** (`apps/messages`, `stadeum/messages/messages`): the chats and
   what was said in them. Its `hosts:` lets the Sphinx daemon call the log.
 - **The `Messages` page** (`concepts/Messages.md`): how an agent reads them.
@@ -45,8 +48,9 @@ The Sphinx daemon (stakwork/sphinx `wasm/daemon`) does this with
 `DAEMON_REPLY=strut` and `DAEMON_LOG=on`. Another chat needs a host key of
 its own and a line under `hosts:` in `apps/messages/app.yaml`.
 
-Not yet: linking a message to the sender's `Person`. A package step can't
-yet ask strut whose a linked account is, so `sender` is kept as the account.
+Linking a sender to their `Person` needs a strut whose `people/person`
+takes an `account`. On an older strut the messages are kept all the same,
+with no Person.
 
 ## Test
 

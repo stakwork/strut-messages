@@ -49,7 +49,8 @@ function qualified(host: string | undefined, raw: string, what: string): string 
  * A batch of what was said in one chat, kept as Message nodes (one per message, keyed by channel and id, so the
  * same batch twice changes nothing). The program in the chat calls it: a HOST (the Sphinx daemon) on strut's
  * `POST /mcp`, as the app's `hosts:` lets it, its name prefixed to the channel and the sender. A deleted message is
- * removed for good.
+ * removed for good. A message whose sender linked their account is SAID_BY their Person (`people/person`); one
+ * sent before they linked it is linked when it comes again.
  */
 export default defineStep({
   type: WHO,
@@ -58,17 +59,24 @@ export default defineStep({
     "Keep what was said in one chat as Message nodes: { channel, channel_name?, messages: [{ id, at, text, sender_name?, sender?, reply_to?, thread?, kind?, sats?, deleted? }] }, " +
     `oldest first, at most ${BATCH_MAX}. One node per message, keyed by channel and id: sending one again changes nothing; deleted: true removes it. ` +
     "A host's call has its name put before channel and sender (sphinx:<tribe key>); any other caller writes channel as <service>:<id>. " +
-    "Output: { channel, kept (new), already (kept before), removed }.",
+    "A message whose sender's account someone linked is SAID_BY that Person. " +
+    "Output: { channel, kept (new), already (kept before), removed, linked (SAID_BY a Person) }.",
   input: z.object({
     channel: id("The chat's id: a Sphinx tribe's key, a Slack channel's id."),
     channel_name: z.string().trim().max(200).optional().describe("The chat's name, as people see it."),
     messages: z.array(message).max(BATCH_MAX),
   }),
-  output: z.object({ channel: z.string(), kept: z.number(), already: z.number(), removed: z.number() }),
+  output: z.object({ channel: z.string(), kept: z.number(), already: z.number(), removed: z.number(), linked: z.number() }),
   async run(cfg, ctx) {
     const host = (ctx as { host?: { name?: string } } | undefined)?.host?.name;
     const channel = qualified(host, cfg.channel, "channel");
-    const out = { channel, kept: 0, already: 0, removed: 0 };
+    const out = { channel, kept: 0, already: 0, removed: 0, linked: 0 };
+    // Each sender's Person, asked once a batch: null when nobody linked the account.
+    const people = new Map<string, Promise<string | null>>();
+    const personOf = (account: string) => {
+      if (!people.has(account)) people.set(account, linkedPerson(ctx, account));
+      return people.get(account)!;
+    };
     for (const m of cfg.messages) {
       if (m.deleted) {
         const found = await call(ctx, "graph/find", { node_type: MESSAGE, where: { channel, message_id: m.id }, limit: 1 });
@@ -90,7 +98,28 @@ export default defineStep({
       const r = await call(ctx, "graph/create-node", { node_type: MESSAGE, node_data: data });
       if (r?.status === "Warning") out.already++;
       else out.kept++;
+      const person = typeof data["sender"] === "string" && r?.ref_id ? await personOf(data["sender"]) : null;
+      if (person) {
+        // One edge per pair: linking it again is the same edge.
+        await call(ctx, "graph/create-triplet", { source_ref_id: r.ref_id, edge_type: SAID_BY, target_ref_id: person });
+        out.linked++;
+      }
     }
     return out;
   },
 });
+
+const SAID_BY = "SAID_BY";
+
+/** The Person of whoever linked `account`, or null. A strut whose `people/person` takes no account yet (before
+ *  stakwork/strut's linked accounts reached steps) refuses the input: then nobody is linked, and the messages are
+ *  kept all the same. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function linkedPerson(ctx: any, account: string): Promise<string | null> {
+  try {
+    return (await call(ctx, "people/person", { account }))?.ref_id ?? null;
+  } catch (e) {
+    if ((e as Error)?.name === "ZodError") return null;
+    throw e;
+  }
+}

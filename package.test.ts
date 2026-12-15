@@ -35,7 +35,9 @@ const SPHINX = `sphinx-${randomBytes(8).toString("hex")}`;
 /** The daemon's own account, and a tribe's key. */
 const DAEMON = `02${"ab".repeat(32)}`;
 const TRIBE = `03${"cd".repeat(32)}`;
+/** Two people in the tribe: Alice linked her account before the first batch, Bob after it. */
 const ALICE = `02${"ef".repeat(32)}`;
+const BOB = `03${"12".repeat(32)}`;
 
 /** One tribe's batch, as the daemon maps its log (stakwork/sphinx wasm/daemon). */
 const batch = {
@@ -43,7 +45,7 @@ const batch = {
   channel_name: "Launch crew",
   messages: [
     { id: "m1", at: "2026-12-15T10:00:00.000Z", text: "When do we ship?", sender_name: "Alice", sender: ALICE },
-    { id: "m2", at: "2026-12-15T10:01:00.000Z", text: "Friday, if the review is done.", sender_name: "Bob", reply_to: "m1", thread: "m1" },
+    { id: "m2", at: "2026-12-15T10:01:00.000Z", text: "Friday, if the review is done.", sender_name: "Bob", sender: BOB, reply_to: "m1", thread: "m1" },
     { id: "m3", at: "2026-12-15T10:02:00Z", text: "(joined)", sender_name: "Cy", kind: "join" },
   ],
 };
@@ -85,6 +87,12 @@ describe("stadeum/messages", () => {
     const r = await page("graph/find", { node_type: "Message", where: { channel }, orderBy: "sent_at", limit: 500 });
     assert.equal(r.error, undefined, r.error);
     return r.result.nodes.map((n: { properties: Record<string, unknown> }) => n.properties);
+  };
+  /** Each message SAID_BY a Person, as [message_id, the Person's actor], one row per edge. */
+  const saidBy = async (): Promise<string[][]> => {
+    const d = graph.dialect;
+    const rows = await graph.query(`MATCH ${d.node("m", "Message")}-[r:SAID_BY]->${d.node("p", "Person")} RETURN m.message_id AS id, p.actor AS actor`);
+    return rows.map((r: Record<string, string>) => [r["id"], r["actor"]]).sort((a: string[], b: string[]) => a[0]!.localeCompare(b[0]!));
   };
   /** The step run over HTTP with the deployment key: a caller that is not a host (a workflow, an import). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -163,32 +171,38 @@ describe("stadeum/messages", () => {
     assert.deepEqual((await strut.apps.manifestOf(APP)).manifest.hosts, { sphinx: { steps: [LOG], unlinked: true } });
   });
 
-  it("keeps a tribe's batch from the daemon, one Message per message, under sphinx:<tribe>", async () => {
+  it("keeps a tribe's batch from the daemon, one Message per message, under sphinx:<tribe>, SAID_BY a sender who linked their account", async () => {
+    await strut.people.link({ kind: "sphinx", key: ALICE }, "alice-1", { host: "sphinx" });
     const r = await host(batch);
     assert.equal(r.status, 200, r.error);
-    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 3, already: 0, removed: 0 });
+    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 3, already: 0, removed: 0, linked: 1 });
     const kept = await messages(`sphinx:${TRIBE}`);
     assert.deepEqual(
       kept.map((m) => [m.message_id, m.text, m.sent_at, m.sender_name, m.sender ?? null, m.reply_to ?? null, m.kind ?? null, m.channel_name]),
       [
         ["m1", "When do we ship?", "2026-12-15T10:00:00.000Z", "Alice", `sphinx:${ALICE}`, null, null, "Launch crew"],
-        ["m2", "Friday, if the review is done.", "2026-12-15T10:01:00.000Z", "Bob", null, "m1", null, "Launch crew"],
+        ["m2", "Friday, if the review is done.", "2026-12-15T10:01:00.000Z", "Bob", `sphinx:${BOB}`, "m1", null, "Launch crew"],
         ["m3", "(joined)", "2026-12-15T10:02:00.000Z", "Cy", null, null, "join", "Launch crew"],
       ],
     );
+    // Bob hasn't linked his account: no Person for him.
+    assert.deepEqual(await saidBy(), [["m1", "alice-1"]]);
   });
 
-  it("changes nothing when the daemon sends the same batch again", async () => {
+  it("changes nothing when the daemon sends the same batch again, but links a sender who linked since", async () => {
+    await strut.people.link({ kind: "sphinx", key: BOB }, "bob-2", { host: "sphinx" });
     const r = await host(batch);
     assert.equal(r.status, 200, r.error);
-    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 0, already: 3, removed: 0 });
+    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 0, already: 3, removed: 0, linked: 2 });
     assert.equal((await messages(`sphinx:${TRIBE}`)).length, 3);
+    assert.deepEqual(await saidBy(), [["m1", "alice-1"], ["m2", "bob-2"]], "one edge each, however often it is sent");
   });
 
   it("removes a message deleted in the tribe", async () => {
     const r = await host({ channel: TRIBE, messages: [{ id: "m2", at: "2026-12-15T10:01:00.000Z", text: "", deleted: true }, { id: "nope", at: "2026-12-15T10:05:00Z", text: "", deleted: true }] });
     assert.equal(r.status, 200, r.error);
-    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 0, already: 0, removed: 1 });
+    assert.deepEqual(r.result, { channel: `sphinx:${TRIBE}`, kept: 0, already: 0, removed: 1, linked: 0 });
+    assert.deepEqual(await saidBy(), [["m1", "alice-1"]], "erased with its edge");
     assert.deepEqual((await messages(`sphinx:${TRIBE}`)).map((m) => m.message_id), ["m1", "m3"]);
   });
 
