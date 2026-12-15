@@ -1,0 +1,17 @@
+title: Messages
+description: What people said in your chats.
+icon: message-square
+entry: src/App.tsx
+grants:
+  workflows: []
+  steps:
+    # The messages, by chat, and a fresh read when new ones land.
+    - graph/find
+    - graph/changes
+  sqlite: false
+  automations: []
+# The program in a chat hands over what was said there, a batch at a time: the Sphinx daemon, as its own account.
+hosts:
+  sphinx:
+    steps: [stadeum/messages/log]
+    unlinked: true

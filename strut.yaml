@@ -1,0 +1,3 @@
+package: stadeum/messages
+version: 0.1.0
+description: Keeps what people say in chats (Sphinx tribes, and any other chat a program brings to strut) in the graph, one Message per message, so a conversation can be read back and searched.
